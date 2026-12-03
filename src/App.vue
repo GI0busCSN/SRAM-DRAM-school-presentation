@@ -1,15 +1,16 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import Home from './pages/Home.vue'
 import Basics from './pages/Basics.vue'
 import Sram from './pages/Sram.vue'
 import Dram from './pages/Dram.vue'
 import Versus from './pages/Versus.vue'
 import Quiz from './pages/Quiz.vue'
 
-/** Ordered list of pages. The order drives the nav and the "next up" button. */
+/**
+ * Ordered list of pages. The order drives the nav and the "next up" button.
+ * Unknown paths, including "/", fall back to the first page.
+ */
 const pages = [
-  { path: '/', label: 'Home', component: Home },
   { path: '/basics', label: 'RAM 101', component: Basics },
   { path: '/sram', label: 'SRAM', component: Sram },
   { path: '/dram', label: 'DRAM', component: Dram },
@@ -72,6 +73,8 @@ const next = computed(() => pages[index.value + 1])
   <section v-if="next" class="wrap next">
     <a :href="'#' + next.path" class="btn primary">Next up: {{ next.label }} &rarr;</a>
   </section>
+
+  <footer class="wrap footer muted">Made by Hlib &amp; Masuma</footer>
 </template>
 
 <style scoped>

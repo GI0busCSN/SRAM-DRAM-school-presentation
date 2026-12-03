@@ -63,13 +63,36 @@ const questions = [
   },
 ]
 
+/** Creates an empty attempt list for every question. */
+function emptyAttempts() {
+  return questions.map(() => [])
+}
+
 const current = ref(0)
-const chosen = ref(null)
-const score = ref(0)
+// Per question: the option indices the user clicked, in order.
+const attempts = ref(emptyAttempts())
+const lastPick = ref(null)
 const done = ref(false)
 
 const question = computed(() => questions[current.value])
-const progress = computed(() => (current.value / questions.length) * 100)
+const tried = computed(() => attempts.value[current.value])
+
+/** True when the question at index qi has been answered correctly. */
+function isSolved(qi) {
+  return attempts.value[qi].includes(questions[qi].correct)
+}
+
+/** True when the first pick on question qi was the right one. */
+function isFirstTry(qi) {
+  return attempts.value[qi][0] === questions[qi].correct
+}
+
+const solved = computed(() => isSolved(current.value))
+const solvedCount = computed(() => questions.filter((_, qi) => isSolved(qi)).length)
+const allSolved = computed(() => solvedCount.value === questions.length)
+// Only first-try answers count, otherwise retrying would always give a full score.
+const score = computed(() => questions.filter((_, qi) => isFirstTry(qi)).length)
+const progress = computed(() => (solvedCount.value / questions.length) * 100)
 
 /** Ranks the final score with a matching vibe. */
 const rank = computed(() => {
@@ -86,41 +109,54 @@ const rank = computed(() => {
   return { title: 'Data Lost', text: 'Power cycled your brain? Revisit the pages and try again.' }
 })
 
+/** Records a pick. Ignored once solved or if that option was already tried. */
 function choose(i) {
-  if (chosen.value !== null) {
+  if (solved.value || tried.value.includes(i)) {
     return
   }
-  chosen.value = i
-  if (i === question.value.correct) {
-    score.value += 1
-  }
+  tried.value.push(i)
+  lastPick.value = i
 }
 
-function nextQuestion() {
-  if (current.value + 1 >= questions.length) {
-    done.value = true
-    return
+/** Jumps to the question at index qi, if it exists. */
+function goTo(qi) {
+  if (qi >= 0 && qi < questions.length) {
+    current.value = qi
+    lastPick.value = null
   }
-  current.value += 1
-  chosen.value = null
 }
 
 function restart() {
   current.value = 0
-  chosen.value = null
-  score.value = 0
+  attempts.value = emptyAttempts()
+  lastPick.value = null
   done.value = false
 }
 
-/** CSS class for an option after the user has answered. */
+/** CSS classes for an option based on what the user tried so far. */
 function optionClass(i) {
-  if (chosen.value === null) {
-    return ''
-  }
-  if (i === question.value.correct) {
+  if (solved.value && i === question.value.correct) {
     return 'right'
   }
-  return i === chosen.value ? 'wrong' : 'dim'
+  if (tried.value.includes(i)) {
+    // Shake only on the fresh pick, not when revisiting the question.
+    return i === lastPick.value ? 'wrong shake' : 'wrong'
+  }
+  return solved.value ? 'dim' : ''
+}
+
+/** CSS class for a question dot in the navigation. */
+function dotClass(qi) {
+  const classes = []
+  if (qi === current.value) {
+    classes.push('active')
+  }
+  if (isFirstTry(qi)) {
+    classes.push('right')
+  } else if (isSolved(qi)) {
+    classes.push('retry')
+  }
+  return classes
 }
 </script>
 
@@ -148,17 +184,39 @@ function optionClass(i) {
           {{ opt }}
         </button>
       </div>
-      <div v-if="chosen !== null" class="feedback">
-        <b :style="{ color: chosen === question.correct ? 'var(--good)' : 'var(--bad)' }">
-          {{ chosen === question.correct ? 'Correct!' : 'Not quite.' }}
-        </b>
-        {{ question.why }}
-        <div class="btn-row">
-          <button class="btn primary" @click="nextQuestion">
-            {{ current + 1 >= questions.length ? 'See results' : 'Next question' }} &rarr;
-          </button>
-        </div>
+      <div v-if="tried.length > 0" class="feedback">
+        <template v-if="solved">
+          <b class="good">{{ isFirstTry(current) ? 'Correct!' : 'Got it.' }}</b>
+          {{ question.why }}
+        </template>
+        <template v-else>
+          <b class="bad">Not quite.</b>
+          Pick another option.
+        </template>
       </div>
+
+      <div class="dots">
+        <button
+          v-for="(item, qi) in questions"
+          :key="item.q"
+          class="dot mono"
+          :class="dotClass(qi)"
+          :aria-label="`Question ${qi + 1}`"
+          @click="goTo(qi)"
+        >
+          {{ qi + 1 }}
+        </button>
+      </div>
+      <div class="btn-row nav">
+        <button class="btn" :disabled="current === 0" @click="goTo(current - 1)">&larr; Back</button>
+        <button v-if="current + 1 < questions.length" class="btn primary" @click="goTo(current + 1)">
+          Next &rarr;
+        </button>
+        <button v-else class="btn primary" :disabled="!allSolved" @click="done = true">See results</button>
+      </div>
+      <p v-if="current + 1 === questions.length && !allSolved" class="muted hint">
+        Answer every question to see your results.
+      </p>
     </div>
 
     <div v-else class="card result">
@@ -237,11 +295,20 @@ function optionClass(i) {
 .option.wrong {
   background: #fee4e2;
   border-color: var(--bad);
+}
+
+.option.shake {
   animation: shake 0.3s;
 }
 
 .option.dim {
   opacity: 0.45;
+}
+
+.option.right,
+.option.wrong,
+.option.dim {
+  cursor: default;
 }
 
 @keyframes shake {
@@ -258,6 +325,57 @@ function optionClass(i) {
   padding: 14px;
   background: var(--soft);
   border-radius: 12px;
+}
+
+.good {
+  color: var(--good);
+}
+
+.bad {
+  color: var(--bad);
+}
+
+.dots {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.dot {
+  font: inherit;
+  font-weight: 700;
+  width: 34px;
+  height: 34px;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.dot.right {
+  background: #d1fadf;
+  border-color: var(--good);
+}
+
+.dot.retry {
+  background: #fee4e2;
+  border-color: var(--bad);
+}
+
+.dot.active {
+  box-shadow: 0 0 0 3px var(--yellow);
+}
+
+.nav {
+  justify-content: space-between;
+  margin-top: 16px;
+}
+
+.hint {
+  text-align: right;
+  margin: 8px 0 0;
 }
 
 .result {
